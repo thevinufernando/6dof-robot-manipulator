@@ -1,4 +1,4 @@
-# GP7 Pick-and-Place Simulation
+# 6DOF Robot Arm Simulation
 
 A simulation of the **YASKAWA Motoman GP7**, a 6-axis industrial robot arm, picking up a small box and placing it on top of another box, keeping it upright the whole way. It runs in **Gazebo Harmonic** with **ROS 2 Jazzy**.
 

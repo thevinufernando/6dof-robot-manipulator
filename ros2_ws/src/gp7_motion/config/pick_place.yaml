@@ -22,6 +22,6 @@ task:
   ready_tcp: [0.45, 0.0, 0.40]           # start/end TCP position (gripper pointing down)
   approach_height: 0.15                  # pre-grasp / retreat height above the grasp/place TCP
   z_safe: 0.35                           # TCP height during the transfer
-  place_clearance: 0.002                 # Box B is released this far above Box A's top
+  place_clearance: 0.02                 # Box B is released this far above Box A's top
   grip_force: 20.0                       # N per pad (Robotiq 2F-85; gripper model in gp7_kinematics)
   # gripper open/close times come from the 2F-85 model (gripper.yaml open_close_time)

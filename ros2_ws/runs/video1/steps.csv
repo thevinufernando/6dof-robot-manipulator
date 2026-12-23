@@ -1,0 +1,13 @@
+step,kind,t_start,t_end
+open,gripper,0.0140,1.8350
+to_ready,arm,1.8350,2.7590
+to_above_b,arm,2.7590,3.5210
+lower,arm,3.5210,4.9490
+approach,arm,4.9490,8.4140
+grasp,gripper,8.4140,10.0340
+lift,arm,10.0340,12.0690
+transfer,arm,12.0690,16.2330
+descend,arm,16.2330,18.7970
+release,gripper,18.7970,20.4170
+retreat,arm,20.4170,23.8780
+to_ready_end,arm,23.8780,24.8030
