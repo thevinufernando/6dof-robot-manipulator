@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Prepare the Robotiq wrist camera and its adapter plate for the URDF.
+
+Reads the raw Fusion exports in mesh_files/ and, for each part:
+  1. moves it into its link frame: origin on the robot-side seat (the face that touches
+     the part before it), Z towards the gripper;
+  2. writes a visual mesh (.obj + .mtl, export colours) without details that are far too
+     fine to see (the camera's connector pins);
+  3. writes a convex-hull collision mesh (.stl).
+
+Both links share the same X/Y directions: the camera's dowel pin (y = -25 mm) drops into the
+plate's dowel hole. The lens is on the +Y side.
+
+It also measures the lens. The separate camlense.obj is centred on its own origin, so it
+gives the lens SHAPE only; the pose comes from the lens inside the full camera mesh, and the
+separate file is used to confirm that the right surface was found.
+
+Outputs (inside ros2_ws/src/gp7_description):
+  meshes/visual/{wrist_camera,wrist_camera_adapter}.{obj,mtl}
+  meshes/collision/{wrist_camera,wrist_camera_adapter}.stl
+  config/wrist_camera_geometry.yaml
+
+Usage:  python3 tools/prepare_camera_meshes.py
+"""
+import os
+
+import numpy as np
+import yaml
+
+from prepare_meshes import convex_hull_tris, mass_properties
+from stl_utils import load_stl, save_stl
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+RAW = os.path.join(ROOT, 'mesh_files')
+PKG = os.path.join(ROOT, 'ros2_ws', 'src', 'gp7_description')
+CONFIG = os.path.join(PKG, 'config', 'wrist_camera.yaml')
+GEOMETRY = os.path.join(PKG, 'config', 'wrist_camera_geometry.yaml')
+
+LENS_MATERIAL = 'Opaque(244,242,245)'      # only the lens glass has this colour
+LENS_FILE = os.path.join(RAW, 'wrist_camera', 'multi_files', 'visual', 'camlense.obj')
+HULL_GRID = 0.0005     # m: snap points to this grid before the hull (fewer facets on the fillets)
+
+# R, t: raw mesh -> link frame, p_link = R @ p_mesh + t.
+# seats: heights (link frame) of the two mating faces, checked against the mesh.
+PARTS = {
+    # Plate (Robotiq W-018): mesh axis is +Y, robot-side face at y = 0, camera seat at
+    # y = 15 mm, dowel hole for the camera at mesh z = -25 mm (-> link y = -25 mm).
+    # Robot side: 4 x M5 + 5 mm dowel on a 31.5 mm circle, the GP7 flange pattern.
+    'wrist_camera_adapter': dict(
+        visual='2F-85_adapter_plate/visual/2f-85_adapter_plate.obj',
+        collision='2F-85_adapter_plate/collision/2f-85_adapter_plate.stl',
+        R=np.array([[-1.0, 0, 0], [0, 0, 1], [0, 1, 0]]), t=np.zeros(3),
+        drop=(),
+        seats=(0.0, 0.015)),
+    # Camera: mesh axis is already +Z, but its origin is 1 mm above the robot-side seat. The
+    # rim (6 mm) and dowel pin (5 mm) reach below the seat, around/into the plate.
+    'wrist_camera': dict(
+        visual='wrist_camera/single_files/visual/wrist_camera.obj',
+        collision='wrist_camera/single_files/collision/wrist_camera.stl',
+        R=np.eye(3), t=np.array([0, 0, 0.001]),
+        drop=('Opaque(255,205,126)',),                           # connector pins
+        seats=(0.0, 0.0135)),
+}
+
+
+def load_obj(path):
+    """Vertices, normals, triangles as (T, 3, 2) [vertex, normal] indices, material per triangle."""
+    v, vn, faces, mats, mat = [], [], [], [], None
+    with open(path) as f:
+        for line in f:
+            t = line.split()
+            if not t:
+                continue
+            if t[0] == 'v':
+                v.append([float(x) for x in t[1:4]])
+            elif t[0] == 'vn':
+                vn.append([float(x) for x in t[1:4]])
+            elif t[0] == 'usemtl':
+                mat = t[1]
+            elif t[0] == 'f':
+                c = [[int(k) - 1 for k in (x.split('/')[0], x.split('/')[2])] for x in t[1:]]
+                for k in range(1, len(c) - 1):
+                    faces.append((c[0], c[k], c[k + 1]))
+                    mats.append(mat)
+    return np.array(v), np.array(vn), np.array(faces), np.array(mats)
+
+
+def load_mtl(path):
+    """Material name -> diffuse colour (r, g, b) as 0..255 integers."""
+    colours, name = {}, None
+    with open(path) as f:
+        for line in f:
+            t = line.split()
+            if t and t[0] == 'newmtl':
+                name = t[1]
+            elif t and t[0] == 'Kd':
+                colours[name] = tuple(round(float(x) * 255) for x in t[1:4])
+    return colours
+
+
+def save_obj(path, v, vn, faces, mats, colours):
+    """Write the used vertices/normals, grouped by material, plus the matching .mtl file.
+
+    Materials are renamed 'rgb_10_10_10': no brackets or commas for the mesh loaders.
+    """
+    def material_name(m):
+        return 'rgb_%d_%d_%d' % colours[m]
+    iv, fv = np.unique(faces[:, :, 0], return_inverse=True)
+    inn, fn = np.unique(faces[:, :, 1], return_inverse=True)
+    fv, fn = fv.reshape(-1, 3) + 1, fn.reshape(-1, 3) + 1
+    mtl = os.path.splitext(path)[0] + '.mtl'
+    with open(mtl, 'w') as f:
+        f.write('# GENERATED by tools/prepare_camera_meshes.py\n')
+        for m in sorted(set(mats)):
+            rgb = ' '.join(f'{c / 255:.4f}' for c in colours[m])
+            f.write(f'\nnewmtl {material_name(m)}\nKa {rgb}\nKd {rgb}\nKs 0.1 0.1 0.1\nNs 20\nd 1\n')
+    with open(path, 'w') as f:
+        f.write(f'# GENERATED by tools/prepare_camera_meshes.py\nmtllib {os.path.basename(mtl)}\n')
+        f.writelines('v %.6f %.6f %.6f\n' % tuple(p) for p in v[iv])
+        f.writelines('vn %.4f %.4f %.4f\n' % tuple(n) for n in vn[inn])
+        for m in sorted(set(mats)):
+            f.write(f'usemtl {material_name(m)}\n')
+            k = mats == m
+            f.writelines('f %d//%d %d//%d %d//%d\n' % (a[0], b[0], a[1], b[1], a[2], b[2])
+                         for a, b in zip(fv[k], fn[k]))
+
+
+def flat_area(tris, z, sign):
+    """Area [m^2] of the faces lying in the plane at height z whose normal is sign * Z."""
+    n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    a = np.linalg.norm(n, axis=1)
+    k = (n[:, 2] * sign > 0.999 * a) & np.all(np.abs(tris[:, :, 2] - z) < 5e-5, axis=1)
+    return a[k].sum() / 2
+
+
+def disc(tris):
+    """(outer-face centre, outward normal, diameter, thickness) of a thin flat disc."""
+    n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    a = np.linalg.norm(n, axis=1)
+    big = n[a > 0.2 * a.max()] / a[a > 0.2 * a.max(), None]
+    axis = np.linalg.svd(big)[2][0]                  # direction shared by the two flat faces
+    axis = axis if axis[2] > 0 else -axis            # outward = towards the gripper side
+    p = np.unique(tris.reshape(-1, 3).round(7), axis=0)
+    h = p @ axis
+    e1 = np.linalg.svd(axis[None])[2][1]
+    e2 = np.cross(axis, e1)
+    u, w = p @ e1, p @ e2
+    mid = e1 * (u.min() + u.max()) / 2 + e2 * (w.min() + w.max()) / 2
+    return mid + axis * h.max(), axis, float(np.ptp(u)), float(np.ptp(h))
+
+
+def inertial(tris, mass=None, density=None):
+    """Uniform-density inertial entry; give the mass, or a density to derive it."""
+    vol, com, I = mass_properties(tris)
+    density = mass / vol if mass else density
+    I = I * density
+    return {'mass': round(float(vol * density), 4), 'com': [round(float(x), 5) for x in com],
+            **{k: float(f'{I[i, j]:.4g}') for k, i, j in (
+                ('ixx', 0, 0), ('ixy', 0, 1), ('ixz', 0, 2), ('iyy', 1, 1), ('iyz', 1, 2), ('izz', 2, 2))}}
+
+
+def main():
+    with open(CONFIG) as f:
+        cfg = yaml.safe_load(f)
+    out, lens_tris = {}, None
+    for name, part in PARTS.items():
+        R, t = part['R'], part['t']
+        assert np.isclose(np.linalg.det(R), 1.0), f'{name}: R must be a rotation, not a mirror'
+
+        # visual
+        src = os.path.join(RAW, part['visual'])
+        v, vn, faces, mats = load_obj(src)
+        colours = load_mtl(os.path.splitext(src)[0] + '.mtl')
+        v, vn = v @ R.T + t, vn @ R.T
+        if name == 'wrist_camera':
+            lens_tris = v[faces[mats == LENS_MATERIAL][:, :, 0]]
+        missing = set(part['drop']) - set(mats)
+        assert not missing, f'{name}: materials to drop are not in the export: {missing}'
+        keep = ~np.isin(mats, part['drop'])
+        save_obj(os.path.join(PKG, 'meshes', 'visual', f'{name}.obj'),
+                 v, vn, faces[keep], mats[keep], colours)
+
+        # collision + inertia (from the full raw solid)
+        tris = load_stl(os.path.join(RAW, part['collision'])) @ R.T + t
+        box = np.array([tris.reshape(-1, 3).min(0), tris.reshape(-1, 3).max(0)])
+        vis = v[np.unique(faces[:, :, 0])]
+        assert np.allclose(box, [vis.min(0), vis.max(0)], atol=2e-4), f'{name}: .stl and .obj differ'
+        hull = convex_hull_tris(np.round(tris / HULL_GRID) * HULL_GRID)
+        save_stl(os.path.join(PKG, 'meshes', 'collision', f'{name}.stl'), hull)
+
+        lo, hi = part['seats']
+        for z, sign in ((lo, -1), (hi, 1)):
+            area = flat_area(tris, z, sign) * 1e6
+            assert area > 500, f'{name}: no mating face at z = {z * 1000:.1f} mm ({area:.0f} mm^2)'
+            print(f'{name:21s} seat z = {z * 1000:5.1f} mm: flat face of {area:.0f} mm^2')
+        out[name] = {'height': round(hi - lo, 6),
+                     'bbox_min': [round(float(x), 5) for x in box[0]],
+                     'bbox_max': [round(float(x), 5) for x in box[1]],
+                     'inertial': inertial(tris, density=cfg['adapter_plate']['density'])
+                     if name == 'wrist_camera_adapter' else inertial(tris, mass=cfg['camera']['mass'])}
+        print(f'{name:21s} visual {len(mats)} -> {keep.sum()} tris, hull {len(hull)} tris, '
+              f'mass {out[name]["inertial"]["mass"] * 1000:.0f} g')
+
+    # lens: pose from the full mesh, shape confirmed by the separate export
+    centre, normal, dia, thick = disc(lens_tris)
+    rv, _, rf, _ = load_obj(LENS_FILE)
+    _, _, dia_ref, thick_ref = disc(rv[rf[:, :, 0]])
+    assert abs(dia - dia_ref) < 1e-4 and abs(thick - thick_ref) < 1e-4, 'lens differs from camlense.obj'
+    tilt = np.degrees(np.arctan2(normal[1], normal[2]))
+    assert abs(normal[0]) < 1e-3 and abs(tilt - cfg['camera']['lens_tilt_deg']) < 0.1, f'lens tilt {tilt:.2f}'
+    assert np.isclose(out['wrist_camera']['height'], cfg['camera']['added_height']), 'added height'
+    tr = np.radians(cfg['camera']['lens_tilt_deg'])
+    out['lens'] = {
+        'xyz': [round(float(x), 5) + 0.0 for x in centre],
+        # X = line of sight (Gazebo cameras look along +X), Y = left, Z = up in the image
+        'sensor_rpy': [0.0, round(float(tr - np.pi / 2), 6), round(float(np.pi / 2), 6)],
+        # Z = line of sight, X = right, Y = down in the image (ROS / OpenCV optical frame)
+        'optical_rpy': [round(float(-tr), 6), 0.0, 0.0],
+        'diameter': round(dia, 5)}
+    print(f'lens glass            centre {np.round(centre * 1000, 2)} mm, tilt {tilt:.2f} deg, '
+          f'diameter {dia * 1000:.2f} mm, thickness {thick * 1000:.2f} mm (matches camlense.obj)')
+
+    with open(GEOMETRY, 'w') as f:
+        f.write('# GENERATED by tools/prepare_camera_meshes.py - do not edit by hand.\n'
+                '# Link frames: origin on the robot-side seat, Z towards the gripper, lens on +Y.\n'
+                '# height = robot-side seat -> next part\'s seat. Inertia [kg m^2] about the COM,\n'
+                '# uniform density. lens: pose in the wrist_camera frame, on the outer glass face.\n')
+        yaml.safe_dump(out, f, sort_keys=False, default_flow_style=None)
+
+
+if __name__ == '__main__':
+    main()
