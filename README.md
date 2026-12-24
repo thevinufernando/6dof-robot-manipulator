@@ -4,7 +4,16 @@ A simulation of the **YASKAWA Motoman GP7**, a 6-axis industrial robot arm, pick
 
 The robot model is built from the manufacturer's CAD files, and every link frame follows the Denavit–Hartenberg convention, so the kinematics in code match the model exactly. A **Robotiq wrist camera** and a **Robotiq 2F-85** gripper (from Robotiq's official ROS 2 description) are mounted on the flange.
 
-<!-- Add screenshots here -->
+<table>
+  <tr>
+    <td width="50%"><img src="docs/pictures/robot_arm_gz_view.png" alt="GP7 with the wrist camera and gripper in Gazebo"></td>
+    <td width="50%"><img src="docs/pictures/robot_arm_rviz_view_cropped.png" alt="GP7 with the wrist camera and gripper in RViz"></td>
+  </tr>
+  <tr>
+    <td align="center">Gazebo</td>
+    <td align="center">RViz</td>
+  </tr>
+</table>
 
 ## Features
 
