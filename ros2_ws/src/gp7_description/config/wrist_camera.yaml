@@ -27,12 +27,14 @@ camera:
   added_height: 0.0135   # spec sheet, robot-side seat -> gripper seat (checked against the mesh)
   lens_tilt_deg: 30.0    # spec sheet, line of sight vs tool axis (checked against the mesh)
 
-# Image settings for the simulated sensor (Stage 2).
+# Simulated sensor (Gazebo). The topic must match gp7_gazebo/config/gz_bridge_camera.yaml.
 sensor:
+  topic: /wrist_camera       # -> /wrist_camera/image_raw, /wrist_camera/camera_info
   horizontal_fov_deg: 50.0   # spec sheet; 4:3 square pixels then give 38.6 deg vertical (sheet: 39)
   width: 640                 # spec sheet: 640x480 at 30 fps, or 2560x1920 at 2 fps
   height: 480
   update_rate: 30.0          # Hz
   clip_near: 0.01
   clip_far: 5.0
-  noise_stddev: 0.005        # ASSUMED Gaussian pixel noise (0..1 intensity); not in the spec sheet
+  # No image noise: Gazebo's <noise> gives rare black/white pixels here, not a Gaussian grain
+  # (measured). Add noise to the images in Python if an algorithm should be tested against it.

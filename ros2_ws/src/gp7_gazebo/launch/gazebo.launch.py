@@ -3,6 +3,7 @@
     ros2 launch gp7_gazebo gazebo.launch.py                          # Gazebo GUI
     ros2 launch gp7_gazebo gazebo.launch.py rviz:=true               # + RViz
     ros2 launch gp7_gazebo gazebo.launch.py headless:=true           # server only
+    ros2 launch gp7_gazebo gazebo.launch.py camera:=false            # no wrist camera images
     ros2 launch gp7_gazebo gazebo.launch.py box_b_x:=0.5 box_b_y:=-0.4 box_b_yaw:=20
     ros2 launch gp7_gazebo gazebo.launch.py box_b_random:=true [box_b_seed:=7]
 
@@ -14,6 +15,7 @@ Pipeline:
   ros_gz_sim create  : spawns "gp7" (gz_ros2_control loads controllers.yaml), "box_a", "box_b"
   spawner            : joint_state_broadcaster, arm_controller, gripper_controller
   ros_gz_bridge      : /clock, /box_b/pose  (Gazebo -> ROS)
+                       /wrist_camera/image_raw, /wrist_camera/camera_info  (camera:=true)
 """
 import math
 import os
@@ -79,10 +81,11 @@ def generate_launch_description():
     world = LaunchConfiguration('world')
     headless = LaunchConfiguration('headless')
     rviz = LaunchConfiguration('rviz')
+    camera = LaunchConfiguration('camera')
 
     robot_description = ParameterValue(
         Command(['xacro ', os.path.join(desc_pkg, 'urdf', 'gp7.urdf.xacro'),
-                 ' gazebo:=true controllers_file:=', controllers_file]),
+                 ' gazebo:=true camera:=', camera, ' controllers_file:=', controllers_file]),
         value_type=str)
 
     # Gazebo resolves package://gp7_description/... and package://robotiq_description/...
@@ -125,6 +128,11 @@ def generate_launch_description():
         package='ros_gz_bridge', executable='parameter_bridge', name='gz_bridge', output='screen',
         parameters=[{'config_file': os.path.join(gz_pkg, 'config', 'gz_bridge.yaml'),
                      'use_sim_time': True}])
+    camera_bridge = Node(
+        package='ros_gz_bridge', executable='parameter_bridge', name='gz_bridge_camera',
+        output='screen', condition=IfCondition(camera),
+        parameters=[{'config_file': os.path.join(gz_pkg, 'config', 'gz_bridge_camera.yaml'),
+                     'use_sim_time': True}])
     rviz_node = Node(
         package='rviz2', executable='rviz2', condition=IfCondition(rviz),
         arguments=['-d', os.path.join(desc_pkg, 'rviz', 'display.rviz')],
@@ -134,6 +142,8 @@ def generate_launch_description():
         DeclareLaunchArgument('world', default_value=os.path.join(gz_pkg, 'worlds', 'gp7_world.sdf')),
         DeclareLaunchArgument('headless', default_value='false'),
         DeclareLaunchArgument('rviz', default_value='false'),
+        DeclareLaunchArgument('camera', default_value='true',
+                              description='simulate the wrist camera images (the camera body always stays)'),
         DeclareLaunchArgument('box_a_x', default_value='0.5', description='Box A centre x [m]'),
         DeclareLaunchArgument('box_a_y', default_value='0.5', description='Box A centre y [m]'),
         DeclareLaunchArgument('box_b_x', default_value='0.55', description='Box B centre x [m]'),
@@ -150,5 +160,6 @@ def generate_launch_description():
         start_controllers,
         OpaqueFunction(function=spawn_boxes),
         bridge,
+        camera_bridge,
         rviz_node,
     ])

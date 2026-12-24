@@ -2,7 +2,7 @@
 
 A simulation of the **YASKAWA Motoman GP7**, a 6-axis industrial robot arm, picking up a small box and placing it on top of another box, keeping it upright the whole way. It runs in **Gazebo Harmonic** with **ROS 2 Jazzy**.
 
-The robot model is built from the manufacturer's CAD files, and every link frame follows the Denavit–Hartenberg convention, so the kinematics in code match the model exactly. A **Robotiq 2F-85** gripper, taken from Robotiq's official ROS 2 description, is mounted on the flange.
+The robot model is built from the manufacturer's CAD files, and every link frame follows the Denavit–Hartenberg convention, so the kinematics in code match the model exactly. A **Robotiq wrist camera** and a **Robotiq 2F-85** gripper (from Robotiq's official ROS 2 description) are mounted on the flange.
 
 <!-- Add screenshots here -->
 
@@ -10,6 +10,7 @@ The robot model is built from the manufacturer's CAD files, and every link frame
 
 - GP7 robot description (URDF/xacro) with link frames that match the D-H table
 - Robotiq 2F-85 gripper with a tool centre point (TCP) frame; its linkage is driven joint by joint in simulation, so the pads stay parallel and grip with a set force
+- Robotiq wrist camera on its adapter plate, with simulated images (640×480, 30 Hz) and calibration data in ROS 2
 - ros2_control in Gazebo: velocity-controlled arm and force-controlled gripper, both driven through `joint_trajectory_controller`
 - Gazebo world with the robot at the origin, a target box (Box A) and a box to pick (Box B)
 - Box B can be placed anywhere at launch, at a random reachable spot, or moved while the simulation runs
@@ -32,22 +33,23 @@ The robot model is built from the manufacturer's CAD files, and every link frame
                    ros-jazzy-ros2-control ros-jazzy-ros2-controllers ros-jazzy-gz-ros2-control
   ```
 
-- Python 3 with `numpy` and `pyyaml` (plus `scipy` and `matplotlib` for the scripts in `tools/`)
+- Python 3 with `numpy`, `pyyaml` and `opencv` (plus `scipy` and `matplotlib` for the plots and the scripts in `tools/`)
 
 ## Project structure
 
 ```
 .
-├── 3d_designs/            # GP7 CAD files (SolidWorks) and per-link STL exports
-├── docs/                  # GP7 datasheet and D-H frame assignment
+├── docs/                  # GP7 datasheet, wrist camera drawing, D-H frame assignment
+├── mesh_files/            # Raw mesh exports: GP7 links, wrist camera, adapter plate
+├── plots/                 # Planned motion, Gazebo runs, wrist camera check images
 ├── ros2_ws/src/
-│   ├── gp7_description/   # URDF/xacro, meshes, D-H table, joint limits, gripper, RViz
+│   ├── gp7_description/   # URDF/xacro, meshes, D-H table, joint limits, gripper, wrist camera, RViz
 │   ├── gp7_kinematics/    # Forward and inverse kinematics (Python), IK command-line tool
 │   ├── gp7_control/       # Move to end-effector poses, gripper commands (ROS 2 nodes)
 │   ├── gp7_motion/        # Trajectory planning: velocity profiles, Cartesian paths, pick & place
 │   ├── gp7_gazebo/        # Gazebo world, box models, launch file, ROS–Gazebo bridge
 │   └── robotiq-ros/       # Robotiq's ROS 2 packages (git submodule; only robotiq_description is built)
-└── tools/                 # Offline helpers: mesh preparation, D-H utilities, FK check, 2F-85 geometry
+└── tools/                 # Offline helpers: mesh preparation, D-H utilities, FK check, 2F-85 and camera geometry
 ```
 
 The D-H table lives in `ros2_ws/src/gp7_description/config/kinematics.yaml`. The URDF and the tools both read from it.
@@ -78,6 +80,7 @@ Useful launch arguments:
 |---|---|---|
 | `rviz` | `false` | Also open RViz |
 | `headless` | `false` | Run Gazebo without the GUI |
+| `camera` | `true` | Simulate the wrist camera's images (the camera body is always there) |
 | `box_b_x`, `box_b_y`, `box_b_yaw` | `0.55`, `-0.30`, `0` | Box B position (m) and yaw (deg) |
 | `box_b_random` | `false` | Place Box B at a random reachable location |
 | `box_a_x`, `box_a_y` | `0.5`, `0.5` | Box A position (m) |
@@ -103,6 +106,35 @@ The configuration is in `ros2_ws/src/gp7_gazebo/config/controllers.yaml`.
 The 2F-85 has one motor: the knuckle angle (0 = open, 0.8 rad = closed) moves both fingers through a linkage, and the other five joints follow it (URDF mimic joints). Gazebo's physics engine does not enforce mimic joints, so all six joints are controlled and the software sends each one its share of the knuckle angle. For a grasp, the knuckles are pushed a little past the point where the pads touch the box; that squeeze sets the grip force (20 N per pad by default). The fingertip joints are held where the pads touch, so the pads stay parallel to the box. The gripper's geometry (pad gap vs knuckle angle, pad height, TCP) is measured from Robotiq's meshes by `tools/robotiq_2f85_geometry.py`.
 
 Robotiq's driver and controller packages talk to the real gripper over serial and fetch an SDK during the build, so `tools/setup_robotiq.sh` marks them to be skipped.
+
+## Wrist camera
+
+The stack on the flange is: adapter plate (Robotiq W-018, 15 mm) → wrist camera (13.5 mm) → 2F-85. The gripper's TCP is 168.9 mm from the flange.
+
+| Topic | Type | Content |
+|---|---|---|
+| `/wrist_camera/image_raw` | `sensor_msgs/Image` | 640×480 RGB, 30 Hz |
+| `/wrist_camera/camera_info` | `sensor_msgs/CameraInfo` | Intrinsics (fx = fy = 686.2 px, 50° × 38.6° view) |
+
+Images are stamped with `wrist_camera_optical_frame` (Z along the line of sight, X right, Y down). `wrist_camera_lens` is the same point with X along the line of sight, which is how Gazebo's camera looks.
+
+The lens is 43 mm off the tool axis and tilted 30° outwards, as on the real camera, so it does **not** see the point between the fingers. To look straight down at something, tilt the tool by 30°:
+
+```bash
+ros2 run gp7_control move_to_pose 0.442 -0.30 0.274 --rpy 180 30 0   # 35 cm above Box B's default spot
+ros2 run gp7_gazebo check_wrist_camera.py --out check.png            # is Box B where it should be in the image?
+ros2 run rqt_image_view rqt_image_view /wrist_camera/image_raw
+```
+
+`check_wrist_camera.py` projects Box B's known corners into the image and compares them with the box it sees; they agree to within 2 px. The launch file's RViz view (`rviz:=true`) also shows the live image.
+
+Things to know:
+
+- Subscribe with **reliable** QoS. With best effort, most of these large images get lost (about 10 Hz instead of 30).
+- Gazebo renders the camera only while something subscribes to it.
+- It is an ideal pinhole camera: no lens distortion, noise, autofocus or LED light.
+
+Image size, rate and field of view are set in `ros2_ws/src/gp7_description/config/wrist_camera.yaml`. The meshes, the lens pose and the inertias come from `tools/prepare_camera_meshes.py`.
 
 ## Usage
 
@@ -204,6 +236,8 @@ If `ros2 topic list` or `ros2 control ...` commands hang, the ROS 2 daemon is st
 ros2 daemon stop || pkill -f ros2cli.daemon
 ros2 daemon start
 ```
+
+On WSL, Gazebo may print `Segmentation fault` when you stop it after using the camera. It comes from the WSL graphics driver shutting down, after the simulation has ended, and can be ignored.
 
 ## License
 

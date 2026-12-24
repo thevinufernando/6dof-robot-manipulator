@@ -1,0 +1,18 @@
+# ros_gz_bridge topics of the simulated wrist camera (launch argument camera:=true).
+#
+# lazy: only subscribe in Gazebo while a ROS node listens. Gazebo renders a camera only when
+# somebody subscribes, so an unused camera costs nothing.
+- ros_topic_name: /wrist_camera/image_raw
+  gz_topic_name: /wrist_camera/image_raw
+  ros_type_name: sensor_msgs/msg/Image
+  gz_type_name: gz.msgs.Image
+  direction: GZ_TO_ROS
+  lazy: true
+
+# Intrinsics: K = [fx 0 cx; 0 fy cy; 0 0 1], needed to turn pixels into rays.
+- ros_topic_name: /wrist_camera/camera_info
+  gz_topic_name: /wrist_camera/camera_info
+  ros_type_name: sensor_msgs/msg/CameraInfo
+  gz_type_name: gz.msgs.CameraInfo
+  direction: GZ_TO_ROS
+  lazy: true
