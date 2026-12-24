@@ -11,7 +11,8 @@
 # mimic constraints, so in simulation all six joints are driven by gripper_controller
 # with the references computed from these multipliers (software mimic).
 #
-# Frames: gripper_coupling sits on the GP7 flange (tool0); the Robotiq base is turned
+# Frames: the gripper bolts onto the wrist camera (wrist_camera.yaml), on the frame
+# wrist_camera_mount, which is parallel to the flange (tool0); the Robotiq base is turned
 # 90 deg about the tool's Z so the fingers close along the tool's Y axis (the
 # convention the planner uses). gripper_tcp = pad centre at the reference object width.
 # Units: metres, radians, newtons.
@@ -19,8 +20,7 @@
 model: robotiq_2f85
 
 mount:
-  coupling: {radius: 0.0375, length: 0.012, mass: 0.10}   # GP7 ISO 9409-1-31.5 flange -> Robotiq base
-  yaw_deg: 90.0                                            # fingers close along the tool's Y
+  yaw_deg: 90.0               # fingers close along the tool's Y
 
 driven_joint: robotiq_85_left_knuckle_joint
 joints:                       # joint name: mimic multiplier (q = multiplier * theta)

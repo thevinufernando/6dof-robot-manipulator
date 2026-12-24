@@ -114,7 +114,7 @@
     <xacro:dh_joint prefix="${prefix}" i="6" parent="link_5_b"/>
 
     <!-- tool0: DH frame {6} already has Z out of the flange (ROS-Industrial tool0
-         convention), so tool0 coincides with link_6_t. The gripper attaches here. -->
+         convention), so tool0 coincides with link_6_t. The wrist camera attaches here. -->
     <link name="${prefix}tool0"/>
     <joint name="${prefix}link_6_t-tool0" type="fixed">
       <parent link="${prefix}link_6_t"/>

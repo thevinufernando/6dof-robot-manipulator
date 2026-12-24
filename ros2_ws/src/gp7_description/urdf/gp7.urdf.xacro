@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
-  Top-level GP7 robot description: GP7 arm + Robotiq 2F-85 gripper.
+  Top-level GP7 robot description: GP7 arm + Robotiq wrist camera + Robotiq 2F-85 gripper.
 
   xacro args:
     gazebo            (true)  include the ros2_control / Gazebo parts (false for RViz-only use)
@@ -13,8 +13,11 @@
   <xacro:include filename="$(find gp7_description)/urdf/gp7_macro.xacro"/>
   <xacro:gp7 prefix=""/>
 
+  <xacro:include filename="$(find gp7_description)/urdf/wrist_camera.xacro"/>
+  <xacro:wrist_camera prefix="" parent="tool0"/>
+
   <xacro:include filename="$(find gp7_description)/urdf/gripper_robotiq_2f85.xacro"/>
-  <xacro:gripper_robotiq_2f85 prefix="" parent="tool0"/>
+  <xacro:gripper_robotiq_2f85 prefix="" parent="wrist_camera_mount"/>
 
   <!-- Bolt the robot base to the world origin (0, 0, 0), as the task requires. -->
   <link name="world"/>

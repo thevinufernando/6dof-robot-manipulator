@@ -91,14 +91,14 @@ def _package_dir(pkg):
 
 
 def mesh_path(uri):
-    """Local path of a mesh URI. Collada (.dae) visuals map to the package's collision STL
+    """Local path of a mesh URI. Collada and OBJ visuals map to the package's collision STL
     (same name), since only STL is read here."""
     if uri.startswith('file://'):
         path = uri[len('file://'):]
     else:
         pkg, rel = uri.replace('package://', '').split('/', 1)
         path = os.path.join(_package_dir(pkg), rel)
-    if path.endswith('.dae'):
+    if path.endswith(('.dae', '.obj')):
         path = path.replace('/visual/', '/collision/')[:-4] + '.stl'
     return path
 

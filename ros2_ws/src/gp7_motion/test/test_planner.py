@@ -105,7 +105,7 @@ def test_pick_place_default(planner, profile):
                      'descend', 'release', 'retreat', 'to_ready_end']
     descend = next(s.trajectory for s in plan.steps if s.name == 'descend')
     # 2F-85 TCP = pad centre at the 50 mm grasp -> Box B's mid-height is at the TCP
-    assert np.allclose(descend.tcp[-1], [0.5, 0.5, 0.20 + 0.025 + 0.002], atol=1e-6)
+    assert np.allclose(descend.tcp[-1], [0.5, 0.5, 0.20 + 0.025 + CFG['task']['place_clearance']], atol=1e-6)
     grasp = next(s for s in plan.steps if s.name == 'grasp')
     assert grasp.theta > grasp.theta_linkage                     # knuckles squeeze past the contact
     assert abs(grasp.width - 0.05) < 1e-12
@@ -148,6 +148,24 @@ def test_clearance_uses_the_turned_gripper_footprint(planner):
     check_box_a_clearance(approach(0.0), CFG['task'], kin, grp)          # closes along world y: fits
     with pytest.raises(PlanningError):                                   # closes along world x: hits
         check_box_a_clearance(approach(math.pi / 2), CFG['task'], kin, grp)
+
+
+def test_clearance_includes_the_wrist_camera(planner):
+    """Box B 75 mm left of Box A's edge: the gripper (38 mm + 30 mm clearance) fits either way
+    round, but the camera's 50 mm lens side only fits when it faces away from Box A."""
+    from gp7_motion.sequence import check_box_a_clearance, grasp_height
+    kin, grp = planner.kin, GripperModel.from_config()
+    x, y = 0.5 - 0.15 - 0.075, 0.5
+    z = grasp_height(grp, 0.0, 0.05)
+
+    def approach(yaw):
+        R = top_down_pose(0, 0, 0, yaw=yaw)[:3, :3]
+        qs = kin.ik_closest(top_down_pose(x, y, 0.30, yaw=yaw), np.zeros(6)).q
+        return planner.plan_cartesian(LinePath([x, y, 0.30], [x, y, z], R), 0.1, 0.5, 2.5, qs, 'approach')
+
+    check_box_a_clearance(approach(math.pi), CFG['task'], kin, grp)      # lens faces away: fits
+    with pytest.raises(PlanningError, match='wrist camera'):             # lens towards Box A
+        check_box_a_clearance(approach(0.0), CFG['task'], kin, grp)
 
 
 def test_grasp_height_keeps_fingertips_off_the_floor():

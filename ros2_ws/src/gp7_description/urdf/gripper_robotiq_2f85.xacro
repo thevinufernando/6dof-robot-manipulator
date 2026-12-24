@@ -1,10 +1,9 @@
 <?xml version="1.0"?>
 <!--
-  Robotiq 2F-85 on the GP7 flange.
+  Robotiq 2F-85 on the wrist camera.
 
-  tool0 (GP7 flange, DH frame {6}, Z out of the flange)
-   '- gripper_coupling      adapter plate GP7 flange -> Robotiq base (ours, 12 mm)
-       '- robotiq_85_base_link ... (Robotiq's macro: base, knuckles, fingers, finger tips)
+  parent (wrist_camera_mount: gripper seat on the camera, axes parallel to tool0)
+   |- robotiq_85_base_link ... (Robotiq's macro: base, knuckles, fingers, finger tips)
    '- gripper_tcp           tool centre point = pad centre at the reference object width
                             (gripper_geometry.yaml), same orientation as tool0:
                             Z = approach, Y = closing direction.
@@ -51,38 +50,12 @@
   <xacro:macro name="gripper_robotiq_2f85" params="prefix:='' parent">
     <xacro:property name="grp" value="${xacro.load_yaml('$(find gp7_description)/config/gripper.yaml')}"/>
     <xacro:property name="geo" value="${xacro.load_yaml('$(find gp7_description)/config/gripper_geometry.yaml')}"/>
-    <xacro:property name="cpl" value="${grp['mount']['coupling']}"/>
-
-    <!-- Adapter plate between the GP7 flange and the Robotiq base -->
-    <joint name="${prefix}${parent}-gripper_coupling" type="fixed">
-      <parent link="${prefix}${parent}"/>
-      <child link="${prefix}gripper_coupling"/>
-      <origin xyz="0 0 0" rpy="0 0 0"/>
-    </joint>
-    <link name="${prefix}gripper_coupling">
-      <visual>
-        <origin xyz="0 0 ${cpl['length'] / 2}"/>
-        <geometry><cylinder radius="${cpl['radius']}" length="${cpl['length']}"/></geometry>
-        <material name="${prefix}gripper_coupling_material"><color rgba="0.55 0.57 0.60 1"/></material>
-      </visual>
-      <collision>
-        <origin xyz="0 0 ${cpl['length'] / 2}"/>
-        <geometry><cylinder radius="${cpl['radius']}" length="${cpl['length']}"/></geometry>
-      </collision>
-      <inertial>
-        <origin xyz="0 0 ${cpl['length'] / 2}"/>
-        <mass value="${cpl['mass']}"/>
-        <inertia ixx="${cpl['mass'] * (3 * cpl['radius'] ** 2 + cpl['length'] ** 2) / 12}" ixy="0" ixz="0"
-                 iyy="${cpl['mass'] * (3 * cpl['radius'] ** 2 + cpl['length'] ** 2) / 12}" iyz="0"
-                 izz="${cpl['mass'] * cpl['radius'] ** 2 / 2}"/>
-      </inertial>
-    </link>
 
     <!-- Robotiq 2F-85 (geometry only). Base turned about Z so its closing axis (base X)
          becomes the tool's Y axis. -->
-    <xacro:robotiq_gripper name="${prefix}RobotiqGripper" prefix="${prefix}" parent="${prefix}gripper_coupling"
+    <xacro:robotiq_gripper name="${prefix}RobotiqGripper" prefix="${prefix}" parent="${prefix}${parent}"
                            include_ros2_control="false">
-      <origin xyz="0 0 ${cpl['length']}" rpy="0 0 ${radians(grp['mount']['yaw_deg'])}"/>
+      <origin xyz="0 0 0" rpy="0 0 ${radians(grp['mount']['yaw_deg'])}"/>
     </xacro:robotiq_gripper>
 
     <!-- Tool centre point: pad centre at the reference object width -->
@@ -90,7 +63,7 @@
     <joint name="${prefix}${parent}-gripper_tcp" type="fixed">
       <parent link="${prefix}${parent}"/>
       <child link="${prefix}gripper_tcp"/>
-      <origin xyz="0 0 ${cpl['length'] + geo['tcp_z']}" rpy="0 0 0"/>
+      <origin xyz="0 0 ${geo['tcp_z']}" rpy="0 0 0"/>
     </joint>
 
     <!-- Contact pads + pad friction in Gazebo (Robotiq's <surface> tags inside the URDF

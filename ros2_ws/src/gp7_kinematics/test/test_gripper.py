@@ -44,6 +44,15 @@ def test_grasp_command(grp):
     assert grp.contact_ok(th_c, 0.05) and not grp.contact_ok(grp.theta_closed, 0.05)
 
 
+def test_mount_height(grp):
+    # W-018 adapter plate (15 mm) + wrist camera (13.5 mm added height, Robotiq spec sheet)
+    assert grp.mount_height == pytest.approx(0.015 + 0.0135)
+    # the camera reaches 50 mm on the lens side (tool +X), 40 mm (the plate) elsewhere
+    assert np.allclose(grp.camera_center + grp.camera_half, [0.050, 0.040], atol=1e-4)
+    assert np.allclose(grp.camera_center - grp.camera_half, [-0.040, -0.040], atol=1e-4)
+    assert grp.camera_above_tcp == pytest.approx(0.1375, abs=2e-4)
+
+
 def test_tcp_geometry(grp):
     assert grp.pad_center_below_tcp(grp.reference_width) == pytest.approx(0.0, abs=1e-6)
     assert grp.pad_center_below_tcp(grp.open_width) < 0      # open pads ride higher on their arc

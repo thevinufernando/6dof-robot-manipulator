@@ -21,7 +21,8 @@ Free (joint-space) moves only constrain their END points: in between, the TCP fo
 whatever curve the joint interpolation gives. So they start and end at z_safe, and every
 segment except the deliberate descend/retreat at Box A is checked against Box A: the
 gripper's top-view footprint (a rectangle, 2F-85 outer size, turned with the tool's yaw)
-plus a margin must not overlap Box A unless it is high enough above it. A plan that would
+plus a margin must not overlap Box A unless it is high enough above it. The wrist camera is
+checked the same way with its own rectangle: during a low grasp it is below Box A's top. A plan that would
 hit Box A is rejected.
 
 Grasp yaw psi: a cube looks the same every 90 deg, so psi = yaw_B + k*90 deg. The four
@@ -104,22 +105,27 @@ def _overlap(c1, axes1, half1, c2, axes2, half2):
 
 
 def check_box_a_clearance(traj, task, kin, gripper, carrying_size=0.0):
-    """Raise PlanningError if the gripper (or the carried box) comes near Box A.
+    """Raise PlanningError if the gripper, wrist camera or carried box comes near Box A.
 
-    Top view: the 2F-85 is a rectangle (outer size, fingers open) around the TCP axis,
-    turned with the tool's yaw at every sample; if it overlaps Box A grown by CLEARANCE,
-    its lowest point (fingertips, or the carried box's bottom) must be CLEARANCE above Box A.
+    Top view: two rectangles turned with the tool's yaw at every sample. Where one overlaps
+    Box A grown by CLEARANCE, its lowest point must be CLEARANCE above Box A:
+      gripper   2F-85 outer size (fingers open) around the TCP axis; lowest point =
+                fingertips, or the carried box's bottom
+      camera    wrist camera + adapter plate; wider on the lens side, but much higher up
     """
     a = task['box_a']
     c_a, axes_a = np.array([a['x'], a['y']]), (np.array([1.0, 0.0]), np.array([0.0, 1.0]))
     half_a = (0.15 + CLEARANCE, 0.15 + CLEARANCE)
-    half_g = (gripper.outer_half_side, gripper.outer_half_closing)    # along tool X, tool Y
     below = max(gripper.tip_below_tcp(gripper.open_width), gripper.tip_below_tcp(task['box_b_size']),
                 carrying_size)
+    # (name, centre and half sizes along tool X / tool Y, lowest point below the TCP)
+    layers = (('gripper', (0.0, 0.0), (gripper.outer_half_side, gripper.outer_half_closing), below),
+              ('wrist camera', gripper.camera_center, gripper.camera_half, -gripper.camera_above_tcp))
     worst = None
     for k in range(0, len(traj.t), 2):
         p = traj.tcp[k]
-        if p[2] - below - a['height'] >= CLEARANCE:
+        low = [layer for layer in layers if p[2] - layer[3] - a['height'] < CLEARANCE]
+        if not low:
             continue                                    # high enough whatever the footprint
         R = kin.fk(traj.q[k])[:3, :3]
         axes_g = []
@@ -127,13 +133,15 @@ def check_box_a_clearance(traj, task, kin, gripper, carrying_size=0.0):
             u = R[:2, col]
             n = np.linalg.norm(u)
             axes_g.append(u / n if n > 1e-9 else np.array([1.0, 0.0]))
-        if _overlap(p[:2], axes_g, half_g, c_a, axes_a, half_a):
-            gap = p[2] - below - a['height']
-            if worst is None or gap < worst[0]:
-                worst = (gap, p)
+        for name, centre, half, below_tcp in low:
+            c = p[:2] + centre[0] * axes_g[0] + centre[1] * axes_g[1]
+            if _overlap(c, axes_g, half, c_a, axes_a, half_a):
+                gap = p[2] - below_tcp - a['height']
+                if worst is None or gap < worst[0]:
+                    worst = (gap, p, name)
     if worst is not None:
-        raise PlanningError(f'{traj.name}: gripper passes {worst[0] * 1000:.0f} mm above Box A '
-                            f'(needs {CLEARANCE * 1000:.0f} mm) at TCP {np.round(worst[1], 3)}')
+        raise PlanningError(f'{traj.name}: {worst[2]} is {worst[0] * 1000:.0f} mm above Box A\'s top, over or '
+                            f'beside it (needs {CLEARANCE * 1000:.0f} mm) at TCP {np.round(worst[1], 3)}')
 
 
 def yaw_candidates(kin, box_yaw, grasp_xyz, place_xyz, q_ref):

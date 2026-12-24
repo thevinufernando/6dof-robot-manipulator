@@ -37,7 +37,7 @@ def test_fk_home(flange, tcp):
     T = flange.fk(np.zeros(6))
     assert np.allclose(T[:3, 3], [0.56, 0.0, 0.815])
     assert np.allclose(T[:3, 2], [1.0, 0.0, 0.0])
-    # Robotiq 2F-85 TCP: 12 mm coupling + pad centre at the 50 mm grasp (gripper_geometry.yaml)
+    # Robotiq 2F-85 TCP: adapter plate + wrist camera + pad centre at the 50 mm grasp (gripper_geometry.yaml)
     assert np.allclose(tcp.fk(np.zeros(6))[:3, 3], [0.56 + GripperModel.from_config().tcp_z, 0.0, 0.815])
 
 

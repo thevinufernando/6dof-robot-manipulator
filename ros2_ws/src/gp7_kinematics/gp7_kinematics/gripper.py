@@ -24,8 +24,22 @@ import numpy as np
 import yaml
 
 
+def _camera_stack(cam_cfg, cam_geo):
+    """(height, lo, hi) of the adapter plate + wrist camera under the gripper: flange ->
+    gripper seat, and the bounding box [m] of both parts in flange (tool0) axes."""
+    plate, cam = cam_geo['wrist_camera_adapter'], cam_geo['wrist_camera']
+    psi = np.radians(cam_cfg['mount']['yaw_deg'])
+    c, s = np.cos(psi), np.sin(psi)
+    pts = []
+    for part, z0 in ((plate, 0.0), (cam, plate['height'])):
+        lo, hi = part['bbox_min'], part['bbox_max']
+        pts += [(c * x - s * y, s * x + c * y, z0 + z)
+                for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+    return plate['height'] + cam['height'], np.min(pts, axis=0), np.max(pts, axis=0)
+
+
 class GripperModel:
-    def __init__(self, cfg, geo):
+    def __init__(self, cfg, geo, camera_stack):
         self.joints = dict(cfg['joints'])                 # name -> multiplier (ordered)
         self.joint_names = list(self.joints)
         self.driven_joint = cfg['driven_joint']
@@ -34,7 +48,9 @@ class GripperModel:
         self.grip_force = float(cfg['grip_force'])
         self.open_close_time = float(cfg['open_close_time'])
         self.knuckle_p = float(cfg['knuckle_p_gain'])
-        self.coupling_length = float(cfg['mount']['coupling']['length'])
+        # adapter plate + wrist camera sit between the flange and the Robotiq mounting face
+        mount_height, cam_lo, cam_hi = camera_stack
+        self.mount_height = float(mount_height)
         tab = geo['table']
         self._theta = np.asarray(tab['theta'], float)
         self._width = np.asarray(tab['width'], float)          # decreasing with theta
@@ -43,11 +59,16 @@ class GripperModel:
         self._tcp_geo = float(geo['tcp_z'])                    # TCP from the mounting face
         self.open_width = float(geo['open_width'])
         self.lever = float(geo['lever_knuckle_to_pad'])
-        self.tcp_z = self.coupling_length + float(geo['tcp_z'])  # flange -> TCP
+        self.tcp_z = self.mount_height + float(geo['tcp_z'])  # flange -> TCP
         self.pad_half_height = float(geo['pad_half_height'])
         self.outer_half_closing = float(geo['outer_half_x_open'])   # along the tool's Y (closing)
         self.outer_half_side = float(geo['outer_half_y'])           # along the tool's X
         self.reference_width = float(geo['object_width'])
+        # Wrist camera + plate for clearance checks: top-view rectangle (centre, half sizes)
+        # along tool X, Y. Off-centre, because the lens side sticks out furthest.
+        self.camera_center = (cam_lo[:2] + cam_hi[:2]) / 2.0
+        self.camera_half = (cam_hi[:2] - cam_lo[:2]) / 2.0
+        self.camera_above_tcp = self.tcp_z - float(cam_hi[2])       # its underside, gripper pointing down
 
     @classmethod
     def from_config(cls, config_dir=None):
@@ -58,7 +79,11 @@ class GripperModel:
             cfg = yaml.safe_load(f)
         with open(os.path.join(config_dir, 'gripper_geometry.yaml')) as f:
             geo = yaml.safe_load(f)
-        return cls(cfg, geo)
+        with open(os.path.join(config_dir, 'wrist_camera.yaml')) as f:
+            cam_cfg = yaml.safe_load(f)
+        with open(os.path.join(config_dir, 'wrist_camera_geometry.yaml')) as f:
+            cam_geo = yaml.safe_load(f)
+        return cls(cfg, geo, _camera_stack(cam_cfg, cam_geo))
 
     # ------------------------------------------------------------------ geometry
     def clamp(self, theta):
